@@ -2,8 +2,9 @@ FROM docker.io/library/golang:1.26 AS build
 WORKDIR /build
 COPY go.mod go.sum ./
 RUN go mod download
+COPY main.go ./
 COPY src/ ./src/
-RUN CGO_ENABLED=0 go build -trimpath -o /discorddotbridge ./src && mkdir /data
+RUN CGO_ENABLED=0 go build -trimpath -o /discorddotbridge && mkdir /data
 
 FROM scratch
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/

@@ -1,4 +1,4 @@
-package main
+package src
 
 import (
 	"crypto/rand"
@@ -140,7 +140,7 @@ func run(args []string) error {
 	}
 }
 
-func main() {
+func Main() {
 	if err := run(os.Args[1:]); err != nil {
 		log.Fatal(err)
 	}

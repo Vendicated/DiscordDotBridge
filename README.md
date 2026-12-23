@@ -32,7 +32,7 @@ Keep the `discorddotbridge` volume when you replace the container so you don't h
 On Linux with Go 1.26 or newer, export both environment variables from [Set up Discord](#set-up-discord), then run
 
 ```sh
-go build -o discorddotbridge ./src
+go build
 ./discorddotbridge serve
 ```
 
