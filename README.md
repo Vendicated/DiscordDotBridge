@@ -100,3 +100,15 @@ docker build -f Containerfile -t discorddotbridge .
 ```
 
 When you push a Git tag, [GitHub Actions](.github/workflows/publish.yml) builds the image and publishes it to GitHub Container Registry using `GITHUB_TOKEN`. For example, pushing `v1.0.0` publishes `ghcr.io/vendicated/discorddotbridge:v1.0.0` and updates `ghcr.io/vendicated/discorddotbridge:latest`.
+
+### Preview local changes on Oracle
+
+With Go, Podman and just 1.54 or newer installed, run `just preview` from the repo.
+It builds your working tree for ARM64, uploads the image over SSH to `oracle`, and restarts the `discorddotbridge` user Quadlet with that image.
+You'll see the bot's logs once it's ready.
+
+Press Ctrl+C to switch back to production.
+If the connection drops, Oracle switches back after 10 seconds without a heartbeat.
+The preview uses the live bot, env file and data volume, so changes to messages, subscriptions and the bot's profile persist.
+
+To update production from GHCR, run `just update` outside a preview.
