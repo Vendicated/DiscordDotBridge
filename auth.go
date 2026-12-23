@@ -1,0 +1,247 @@
+package main
+
+import (
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"regexp"
+	"strings"
+	"time"
+)
+
+const (
+	clientID    = "https://chatgpt.com/oauth/client.json"
+	redirectURI = "https://chatgpt.com/connector_platform_oauth_redirect"
+	scope       = "bridge"
+)
+
+type credential struct {
+	Digest string
+	Until  time.Time
+}
+
+type authorization struct {
+	Pair, Code, Access, Refresh credential
+	Challenge                   string
+}
+
+func digest(value string) string {
+	sum := sha256.Sum256([]byte(value))
+	return base64.RawURLEncoding.EncodeToString(sum[:])
+}
+
+func (c *credential) issue(ttl time.Duration) string {
+	value := rand.Text()
+	*c = credential{digest(value), time.Now().UTC().Add(ttl)}
+	return value
+}
+
+func (c credential) matches(value string) bool {
+	return time.Now().Before(c.Until) && subtle.ConstantTimeCompare([]byte(c.Digest), []byte(digest(value))) == 1
+}
+
+func pair() error {
+	var code string
+	err := transaction(func(s *state) error {
+		code = s.Auth.Pair.issue(10 * time.Minute)
+		return nil
+	})
+	if err == nil {
+		fmt.Println(code)
+	}
+	return err
+}
+
+func (s *state) revoke() {
+	s.Auth = authorization{}
+	for _, e := range s.Events {
+		e.Interaction = nil
+	}
+	for _, m := range s.Replies {
+		if m.Discord != nil && m.Discord.Status == "pending" {
+			m.Discord.Status = "revoked"
+		}
+	}
+	for id := range s.Subscriptions {
+		s.stop(id, "revoked")
+	}
+}
+
+func sendJSON(w http.ResponseWriter, status int, data any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	json.NewEncoder(w).Encode(data)
+}
+
+type server struct {
+	origin  string
+	discord bool
+}
+
+func (b server) routes() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /.well-known/oauth-authorization-server", func(w http.ResponseWriter, r *http.Request) {
+		sendJSON(w, 200, object{
+			"issuer":                                         b.origin,
+			"authorization_endpoint":                         b.origin + "/authorize",
+			"token_endpoint":                                 b.origin + "/token",
+			"revocation_endpoint":                            b.origin + "/revoke",
+			"response_types_supported":                       []string{"code"},
+			"grant_types_supported":                          []string{"authorization_code", "refresh_token"},
+			"code_challenge_methods_supported":               []string{"S256"},
+			"token_endpoint_auth_methods_supported":          []string{"none"},
+			"authorization_response_iss_parameter_supported": true,
+			"client_id_metadata_document_supported":          true,
+			"scopes_supported":                               []string{scope},
+		})
+	})
+	resource := func(w http.ResponseWriter, r *http.Request) {
+		sendJSON(w, 200, object{
+			"resource":                 b.origin + "/mcp",
+			"authorization_servers":    []string{b.origin},
+			"scopes_supported":         []string{scope},
+			"bearer_methods_supported": []string{"header"},
+		})
+	}
+	mux.HandleFunc("GET /.well-known/oauth-protected-resource", resource)
+	mux.HandleFunc("GET /.well-known/oauth-protected-resource/mcp", resource)
+	mux.HandleFunc("GET /authorize", b.authorize)
+	mux.HandleFunc("POST /authorize", b.authorize)
+	mux.HandleFunc("POST /token", b.token)
+	mux.HandleFunc("POST /revoke", b.token)
+	mux.HandleFunc("/mcp", b.mcp)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Referrer-Policy", "same-origin")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'; base-uri 'none'")
+		r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
+		origin := r.Header.Get("Origin")
+		fromChatGPT := r.URL.Path == "/mcp" && origin == "https://chatgpt.com"
+		if len(r.Header.Values("Origin")) > 1 || (origin != "" && origin != b.origin && !fromChatGPT) {
+			w.WriteHeader(403)
+			return
+		}
+		mux.ServeHTTP(w, r)
+	})
+}
+
+var pkceVerifier = regexp.MustCompile(`^[a-zA-Z0-9._~-]{43,128}$`)
+
+func (b server) authorize(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	challenge := q.Get("code_challenge")
+	decoded, err := base64.RawURLEncoding.Strict().DecodeString(challenge)
+	if q.Get("client_id") != clientID || q.Get("redirect_uri") != redirectURI ||
+		q.Get("resource") != b.origin+"/mcp" || q.Get("response_type") != "code" ||
+		q.Get("code_challenge_method") != "S256" || err != nil || len(decoded) != 32 ||
+		q.Get("state") == "" || (q.Get("scope") != "" && q.Get("scope") != scope) {
+		http.Error(w, "Invalid ChatGPT authorization request.", 400)
+		return
+	}
+	if r.Method == http.MethodGet {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		fmt.Fprint(w, `<!doctype html><title>Link DotBridge</title>
+<h1>Link ChatGPT to DotBridge</h1>
+<p>ChatGPT can receive bridge messages and record replies. When Discord is enabled,
+it can also reply privately and send DMs to the Discord application owner.
+Only continue if you just started this connection in ChatGPT.</p>
+<form method="post">
+<label>Run <code>./dotbridge pair</code> on your server and paste the code here.
+<input name="pair" type="password" autocomplete="off" required></label>
+<button>Allow access</button>
+</form>`)
+		return
+	}
+	if r.Header.Get("Origin") != b.origin || r.ParseForm() != nil {
+		w.WriteHeader(403)
+		return
+	}
+	var code string
+	err = transaction(func(s *state) error {
+		if !s.Auth.Pair.matches(strings.TrimSpace(r.PostForm.Get("pair"))) {
+			return nil
+		}
+		s.Auth.Pair = credential{}
+		s.Auth.Challenge = challenge
+		code = s.Auth.Code.issue(time.Minute)
+		return nil
+	})
+	if err != nil {
+		w.WriteHeader(500)
+		return
+	}
+	if code == "" {
+		http.Error(w, "Invalid or expired code. Run ./dotbridge pair and try again.", 403)
+		return
+	}
+	params := url.Values{"iss": {b.origin}, "state": {q.Get("state")}, "code": {code}}
+	http.Redirect(w, r, redirectURI+"?"+params.Encode(), http.StatusSeeOther)
+}
+
+var invalidGrant = errors.New("invalid OAuth grant")
+
+func (b server) token(w http.ResponseWriter, r *http.Request) {
+	if r.ParseForm() != nil {
+		sendJSON(w, 400, object{"error": "invalid_request"})
+		return
+	}
+	form := r.PostForm
+	var access, refresh string
+	err := transaction(func(s *state) error {
+		auth := &s.Auth
+		if r.URL.Path == "/revoke" {
+			token := form.Get("token")
+			if auth.Refresh.matches(token) || auth.Access.matches(token) {
+				s.revoke()
+			}
+			return nil
+		}
+		if form.Get("client_id") != clientID || (form.Has("scope") && form.Get("scope") != scope) {
+			return invalidGrant
+		}
+		resource := form.Get("resource")
+		switch form.Get("grant_type") {
+		case "authorization_code":
+			verifier := form.Get("code_verifier")
+			if resource != b.origin+"/mcp" || form.Get("redirect_uri") != redirectURI ||
+				!auth.Code.matches(form.Get("code")) || !pkceVerifier.MatchString(verifier) ||
+				digest(verifier) != auth.Challenge {
+				return invalidGrant
+			}
+			s.Origin = b.origin
+			auth.Code = credential{}
+			auth.Challenge = ""
+		case "refresh_token":
+			if (resource != "" && resource != b.origin+"/mcp") || !auth.Refresh.matches(form.Get("refresh_token")) {
+				return invalidGrant
+			}
+		default:
+			return invalidGrant
+		}
+		access = auth.Access.issue(time.Hour)
+		refresh = auth.Refresh.issue(30 * 24 * time.Hour)
+		return nil
+	})
+	if errors.Is(err, invalidGrant) {
+		sendJSON(w, 400, object{"error": "invalid_grant"})
+	} else if err != nil {
+		w.WriteHeader(500)
+	} else if r.URL.Path == "/revoke" {
+		w.WriteHeader(200)
+	} else {
+		sendJSON(w, 200, object{
+			"access_token":  access,
+			"refresh_token": refresh,
+			"expires_in":    3600,
+			"token_type":    "Bearer",
+			"scope":         scope,
+		})
+	}
+}
