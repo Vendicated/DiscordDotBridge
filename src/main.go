@@ -48,14 +48,16 @@ func serve(origin string) error {
 	if err != nil {
 		return err
 	}
+	bridge := server{origin: origin}
 	if token != "" {
-		if err := startDiscord(token); err != nil {
+		bridge.bot, err = startDiscord(token)
+		if err != nil {
 			return err
 		}
 	}
 	go deliverEvents()
 	srv := http.Server{
-		Handler:        server{origin: origin, discord: token != ""}.routes(),
+		Handler:        bridge.routes(),
 		ReadTimeout:    10 * time.Second,
 		WriteTimeout:   20 * time.Second,
 		IdleTimeout:    60 * time.Second,

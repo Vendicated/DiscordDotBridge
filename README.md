@@ -78,6 +78,11 @@ docker exec discorddotbridge discorddotbridge status
 
 DM the bot or try `/dot`. You can run the same command again and look for `Discord: sent` to confirm delivery.
 
+You can also ask your dot to change the bot's name or avatar with `set_profile`.
+The `display_name` field changes the bot's global username and leaves server nicknames alone.
+For the avatar, attach a PNG, JPEG or GIF up to 8 MiB in ChatGPT (`avatar`) or give your dot a direct public HTTPS link (`avatar_url`).
+You can change either field on its own or both at once.
+
 ## Disconnect your dot
 
 To revoke access, run this before stopping DiscordDotBridge. If you're changing domains, [connect your dot](#connect-your-dot) again on the new domain.

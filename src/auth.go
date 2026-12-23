@@ -80,8 +80,8 @@ func sendJSON(w http.ResponseWriter, status int, data any) {
 }
 
 type server struct {
-	origin  string
-	discord bool
+	origin string
+	bot    *discordBot
 }
 
 func (b server) routes() http.Handler {

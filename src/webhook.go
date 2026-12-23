@@ -21,10 +21,15 @@ import (
 	"time"
 )
 
+func validHTTPS(raw string, u *url.URL) bool {
+	return u.Scheme == "https" && u.Hostname() != "" && u.User == nil &&
+		(u.Port() == "" || u.Port() == "443") && !strings.HasSuffix(u.Host, ":") &&
+		!strings.ContainsAny(raw, "#\\ \r\n\t")
+}
+
 func validCallback(raw string) bool {
 	u, err := url.Parse(raw)
-	if err != nil || u.Scheme != "https" || u.User != nil || strings.ContainsAny(raw, "#\\ \r\n\t") ||
-		(u.Port() != "" && u.Port() != "443") || strings.HasSuffix(u.Host, ":") {
+	if err != nil || !validHTTPS(raw, u) {
 		return false
 	}
 	host := strings.ToLower(u.Hostname())
@@ -91,7 +96,7 @@ func dialPublic(ctx context.Context, network, address string) (net.Conn, error) 
 	return nil, errors.New("no reachable address")
 }
 
-var callbacks = http.Client{
+var publicHTTP = http.Client{
 	Timeout: 10 * time.Second,
 	Transport: &http.Transport{
 		DialContext:            dialPublic,
@@ -132,7 +137,7 @@ func (sub subscription) post(ctx context.Context, id string, body []byte) (*http
 	req.Header.Set("Webhook-Signature", sig)
 	req.Header.Set("X-MCP-Subscription-Id", sub.ID)
 
-	resp, err := callbacks.Do(req)
+	resp, err := publicHTTP.Do(req)
 	if err == nil {
 		return resp, ""
 	}

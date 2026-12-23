@@ -29,7 +29,7 @@ type discordBot struct {
 	nextTyping time.Time
 }
 
-func startDiscord(token string) error {
+func startDiscord(token string) (*discordBot, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
@@ -39,7 +39,7 @@ func startDiscord(token string) error {
 	conn := session.NewWithIntents("Bot "+token, gateway.IntentDirectMessages)
 	var app discord.Application
 	if err := conn.WithContext(ctx).RequestJSON(&app, "GET", api.EndpointApplications+"@me"); err != nil {
-		return errors.New("couldn't fetch the Discord application, check DISCORDDOTBRIDGE_BOT_TOKEN")
+		return nil, errors.New("couldn't fetch the Discord application, check DISCORDDOTBRIDGE_BOT_TOKEN")
 	}
 
 	var owner discord.UserID
@@ -49,7 +49,7 @@ func startDiscord(token string) error {
 		owner = app.Owner.ID
 	}
 	if !app.ID.IsValid() || !owner.IsValid() {
-		return errors.New("Discord didn't return an application owner")
+		return nil, errors.New("Discord didn't return an application owner")
 	}
 	bot := &discordBot{
 		discordIdentity: discordIdentity{App: app.ID, Owner: owner},
@@ -62,11 +62,11 @@ func startDiscord(token string) error {
 		s.Discord = &bot.discordIdentity
 		return nil
 	}); err != nil {
-		return err
+		return nil, err
 	}
 
 	if err := bot.registerCommand(ctx); err != nil {
-		return err
+		return nil, err
 	}
 	log.Printf("Install DiscordDotBridge on your account at https://discord.com/oauth2/authorize?client_id=%s&scope=applications.commands&integration_type=%d",
 		bot.App, userInstall)
@@ -95,7 +95,7 @@ func startDiscord(token string) error {
 		log.Fatal("Discord gateway stopped")
 	}()
 	go bot.deliverReplies()
-	return nil
+	return bot, nil
 }
 
 func (b *discordBot) ownerDM(ctx context.Context) (discord.ChannelID, error) {
