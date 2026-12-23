@@ -147,13 +147,13 @@ func (b server) authorize(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Method == http.MethodGet {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		fmt.Fprint(w, `<!doctype html><title>Link DotBridge</title>
-<h1>Link ChatGPT to DotBridge</h1>
+		fmt.Fprint(w, `<!doctype html><title>Link DiscordDotBridge</title>
+<h1>Link ChatGPT to DiscordDotBridge</h1>
 <p>ChatGPT can receive bridge messages and record replies. When Discord is enabled,
 it can also reply privately and send DMs to the Discord application owner.
 Only continue if you just started this connection in ChatGPT.</p>
 <form method="post">
-<label>Run <code>./dotbridge pair</code> on your server and paste the code here.
+<label>Run <code>./discorddotbridge pair</code> on your server and paste the code here.
 <input name="pair" type="password" autocomplete="off" required></label>
 <button>Allow access</button>
 </form>`)
@@ -178,7 +178,7 @@ Only continue if you just started this connection in ChatGPT.</p>
 		return
 	}
 	if code == "" {
-		http.Error(w, "Invalid or expired code. Run ./dotbridge pair and try again.", 403)
+		http.Error(w, "Invalid or expired code. Run ./discorddotbridge pair and try again.", 403)
 		return
 	}
 	params := url.Values{"iss": {b.origin}, "state": {q.Get("state")}, "code": {code}}

@@ -149,7 +149,7 @@ func (b server) dispatch(r *http.Request, token string, req request) (any, error
 		return object{
 			"protocolVersion": p.ProtocolVersion,
 			"capabilities":    object{"tools": object{}, "events": object{}},
-			"serverInfo":      object{"name": "DotBridge", "version": "0.1.0"},
+			"serverInfo":      object{"name": "DiscordDotBridge", "version": "0.1.0"},
 			"instructions":    instructions,
 		}, nil
 	case "ping":

@@ -1,4 +1,4 @@
-module dotbridge
+module discorddotbridge
 
 go 1.26.0
 

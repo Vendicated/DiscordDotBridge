@@ -39,7 +39,7 @@ func startDiscord(token string) error {
 	conn := session.NewWithIntents("Bot "+token, gateway.IntentDirectMessages)
 	var app discord.Application
 	if err := conn.WithContext(ctx).RequestJSON(&app, "GET", api.EndpointApplications+"@me"); err != nil {
-		return errors.New("couldn't fetch the Discord application, check DOTBRIDGE_BOT_TOKEN")
+		return errors.New("couldn't fetch the Discord application, check DISCORDDOTBRIDGE_BOT_TOKEN")
 	}
 
 	var owner discord.UserID
@@ -57,7 +57,7 @@ func startDiscord(token string) error {
 	}
 	if err := transaction(func(s *state) error {
 		if s.Discord != nil && *s.Discord != bot.discordIdentity {
-			return errors.New("Discord application or owner changed, use a separate DOTBRIDGE_DIR")
+			return errors.New("Discord application or owner changed, use a separate DISCORDDOTBRIDGE_DIR")
 		}
 		s.Discord = &bot.discordIdentity
 		return nil
@@ -68,7 +68,7 @@ func startDiscord(token string) error {
 	if err := bot.registerCommand(ctx); err != nil {
 		return err
 	}
-	log.Printf("Install DotBridge on your account at https://discord.com/oauth2/authorize?client_id=%s&scope=applications.commands&integration_type=%d",
+	log.Printf("Install DiscordDotBridge on your account at https://discord.com/oauth2/authorize?client_id=%s&scope=applications.commands&integration_type=%d",
 		bot.App, userInstall)
 
 	conn.AddHandler(bot.onInteraction)
@@ -136,7 +136,7 @@ func (b *discordBot) onMessage(e *gateway.MessageCreateEvent) {
 	m := message{ID: e.ID.String(), Text: e.Content}
 	if err := enqueue(m, true, nil); err != nil {
 		log.Print("couldn't queue the Discord message")
-		if err := b.sendDM(ctx, "error-"+m.ID, 0, "I couldn't forward that message. Check the DotBridge subscription."); err != nil {
+		if err := b.sendDM(ctx, "error-"+m.ID, 0, "I couldn't forward that message. Check the DiscordDotBridge subscription."); err != nil {
 			log.Print("couldn't notify the owner about the failed message")
 		}
 	}

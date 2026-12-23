@@ -25,7 +25,7 @@ func serve(origin string) error {
 		return err
 	}
 	defer file.Close()
-	addr := os.Getenv("DOTBRIDGE_LISTEN")
+	addr := os.Getenv("DISCORDDOTBRIDGE_LISTEN")
 	if addr == "" {
 		addr = "127.0.0.1:8787"
 	}
@@ -34,13 +34,13 @@ func serve(origin string) error {
 		return err
 	}
 	defer listener.Close()
-	token := strings.TrimSpace(os.Getenv("DOTBRIDGE_BOT_TOKEN"))
+	token := strings.TrimSpace(os.Getenv("DISCORDDOTBRIDGE_BOT_TOKEN"))
 	err = transaction(func(s *state) error {
 		if s.Discord != nil && token == "" {
-			return errors.New("set DOTBRIDGE_BOT_TOKEN to reconnect the Discord bot")
+			return errors.New("set DISCORDDOTBRIDGE_BOT_TOKEN to reconnect the Discord bot")
 		}
 		if s.Origin != "" && s.Origin != origin {
-			return errors.New("origin changed, run ./dotbridge revoke before switching")
+			return errors.New("origin changed, run ./discorddotbridge revoke before switching")
 		}
 		s.Origin = origin
 		return nil
@@ -87,7 +87,7 @@ func status(s *state) error {
 }
 
 func run(args []string) error {
-	if path := os.Getenv("DOTBRIDGE_DIR"); path != "" {
+	if path := os.Getenv("DISCORDDOTBRIDGE_DIR"); path != "" {
 		directory = path
 	}
 	if err := os.MkdirAll(directory, 0700); err != nil {
@@ -99,9 +99,9 @@ func run(args []string) error {
 	}
 	switch {
 	case len(args) == 1 && args[0] == "serve":
-		domain := strings.TrimSpace(os.Getenv("DOTBRIDGE_DOMAIN"))
+		domain := strings.TrimSpace(os.Getenv("DISCORDDOTBRIDGE_DOMAIN"))
 		if domain == "" {
-			return errors.New("set DOTBRIDGE_DOMAIN or pass an HTTPS origin to serve")
+			return errors.New("set DISCORDDOTBRIDGE_DOMAIN or pass an HTTPS origin to serve")
 		}
 		return serve("https://" + strings.TrimPrefix(domain, "https://"))
 	case len(args) == 2 && args[0] == "serve":
@@ -136,7 +136,7 @@ func run(args []string) error {
 		fmt.Println("Message ID:", id)
 		return nil
 	default:
-		return errors.New("usage: dotbridge serve [https://host] | pair | emit 'text' [id] | status | show id | revoke")
+		return errors.New("usage: discorddotbridge serve [https://host] | pair | emit 'text' [id] | status | show id | revoke")
 	}
 }
 

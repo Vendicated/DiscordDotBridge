@@ -26,7 +26,7 @@ type reply struct {
 	Discord   *outgoing `json:",omitempty"`
 }
 
-var directory = ".dotbridge"
+var directory = ".discorddotbridge"
 
 func lock(name string, flags int) (*os.File, error) {
 	file, err := os.OpenFile(filepath.Join(directory, name), os.O_CREATE|os.O_RDWR, 0600)

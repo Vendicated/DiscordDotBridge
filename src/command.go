@@ -83,7 +83,7 @@ func (b *discordBot) onInteraction(e *gateway.InteractionCreateEvent) {
 	m := message{ID: e.ID.String(), Text: input.String()}
 	target := &interaction{Token: e.Token, Deadline: e.ID.Time().Add(14 * time.Minute)}
 	if err := enqueue(m, true, target); err != nil {
-		b.notifyInteraction(target.Token, "I couldn't forward that message. Check the DotBridge subscription.")
+		b.notifyInteraction(target.Token, "I couldn't forward that message. Check the DiscordDotBridge subscription.")
 	}
 }
 
