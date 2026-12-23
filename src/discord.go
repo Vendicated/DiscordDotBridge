@@ -36,7 +36,13 @@ func startDiscord(token string) (*discordBot, error) {
 	ws.WSError = func(error) {
 		log.Print("Discord gateway error")
 	}
-	conn := session.NewWithIntents("Bot "+token, gateway.IntentDirectMessages)
+	id := gateway.DefaultIdentifier("Bot " + token)
+	id.AddIntents(gateway.IntentDirectMessages)
+	id.Presence = &gateway.UpdatePresenceCommand{
+		Status:     discord.OnlineStatus,
+		Activities: []discord.Activity{},
+	}
+	conn := session.NewWithIdentifier(id)
 	var app discord.Application
 	if err := conn.WithContext(ctx).RequestJSON(&app, "GET", api.EndpointApplications+"@me"); err != nil {
 		return nil, errors.New("couldn't fetch the Discord application, check DISCORDDOTBRIDGE_BOT_TOKEN")
