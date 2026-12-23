@@ -150,7 +150,7 @@ func (b server) authorize(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, `<!doctype html><title>Link DiscordDotBridge</title>
 <h1>Link ChatGPT to DiscordDotBridge</h1>
 <p>ChatGPT can receive bridge messages and record replies. When Discord is enabled,
-it can also reply privately and send DMs to the Discord application owner.
+it can also send DMs to the Discord application owner and reply to <code>/dot</code> in the channel by default.
 Only continue if you just started this connection in ChatGPT.</p>
 <form method="post">
 <label>Run <code>./discorddotbridge pair</code> on your server and paste the code here.

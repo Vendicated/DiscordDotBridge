@@ -1,6 +1,8 @@
 # DiscordDotBridge
 
-Talk to your ChatGPT dot through Discord, via DMs or anywhere using the `/dot` slash command
+Talk to your ChatGPT dot through Discord, via DMs or anywhere using the `/dot` slash command.
+By default, everyone in the channel can see your dot's reply to `/dot`.
+Set `ephemeral` to `true` if you want to keep the reply private.
 
 ## Set up Discord
 

@@ -30,7 +30,7 @@ func (b *discordBot) registerCommand(ctx context.Context) error {
 	// Arikawa's CreateCommandData doesn't include install types or contexts.
 	command := object{
 		"name":              commandName,
-		"description":       "Ask your dot a question privately",
+		"description":       "Ask your dot a question",
 		"type":              discord.ChatInputCommand,
 		"integration_types": []int{userInstall},
 		"contexts":          []int{0, 1, 2}, // Servers, bot DMs and other private chats
@@ -41,6 +41,11 @@ func (b *discordBot) registerCommand(ctx context.Context) error {
 				"type":        discord.StringOptionType,
 				"required":    true,
 				"max_length":  4000,
+			},
+			{
+				"name":        "ephemeral",
+				"description": "Only show the reply to you",
+				"type":        discord.BooleanOptionType,
 			},
 		},
 	}
@@ -61,26 +66,31 @@ func (b *discordBot) onInteraction(e *gateway.InteractionCreateEvent) {
 		return
 	}
 	cmd, ok := e.Data.(*discord.CommandInteraction)
-	if !ok || cmd.ID != b.command || cmd.Name != commandName || len(cmd.Options) != 1 {
+	if !ok || cmd.ID != b.command || cmd.Name != commandName {
 		return
 	}
-	input := cmd.Options[0]
-	if input.Name != "message" || input.Type != discord.StringOptionType {
+	var options struct {
+		Message   string `discord:"message"`
+		Ephemeral bool   `discord:"ephemeral?"`
+	}
+	if err := cmd.Options.Unmarshal(&options); err != nil {
 		return
+	}
+
+	response := api.InteractionResponse{Type: api.DeferredMessageInteractionWithSource}
+	if options.Ephemeral {
+		response.Data = &api.InteractionResponseData{Flags: discord.EphemeralMessage}
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 2500*time.Millisecond)
 	defer cancel()
-	err := b.client.WithContext(ctx).RespondInteraction(e.ID, e.Token, api.InteractionResponse{
-		Type: api.DeferredMessageInteractionWithSource,
-		Data: &api.InteractionResponseData{Flags: discord.EphemeralMessage},
-	})
+	err := b.client.WithContext(ctx).RespondInteraction(e.ID, e.Token, response)
 	if err != nil {
 		log.Print("couldn't acknowledge /dot")
 		return
 	}
 
-	m := message{ID: e.ID.String(), Text: input.String()}
+	m := message{ID: e.ID.String(), Text: options.Message}
 	target := &interaction{Token: e.Token, Deadline: e.ID.Time().Add(14 * time.Minute)}
 	if err := enqueue(m, true, target); err != nil {
 		b.notifyInteraction(target.Token, "I couldn't forward that message. Check the DiscordDotBridge subscription.")
@@ -92,7 +102,7 @@ func (b *discordBot) editInteraction(ctx context.Context, token, text string) er
 	if len(utf16.Encode([]rune(text))) <= discordLimit {
 		data.Content = option.NewNullableString(text)
 	} else {
-		// Editing the same private response is safe to retry, even after a restart.
+		// Editing the same response is safe to retry, even after a restart.
 		data.Files = []sendpart.File{{Name: "reply.txt", Reader: strings.NewReader(text)}}
 	}
 	_, err := b.client.WithContext(ctx).EditInteractionResponse(b.App, token, data)
@@ -103,7 +113,7 @@ func (b *discordBot) notifyInteraction(token, text string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if err := b.editInteraction(ctx, token, text); err != nil {
-		log.Print("couldn't update the private /dot response")
+		log.Print("couldn't update the /dot response")
 	}
 }
 
