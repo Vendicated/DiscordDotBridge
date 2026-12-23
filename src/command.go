@@ -3,7 +3,9 @@ package src
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
+	"net/http"
 	"strings"
 	"time"
 	"unicode/utf16"
@@ -82,11 +84,10 @@ func (b *discordBot) onInteraction(e *gateway.InteractionCreateEvent) {
 		response.Data = &api.InteractionResponseData{Flags: discord.EphemeralMessage}
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 2500*time.Millisecond)
-	defer cancel()
-	err := b.client.WithContext(ctx).RespondInteraction(e.ID, e.Token, response)
-	if err != nil {
-		log.Print("couldn't acknowledge /dot")
+	if err := b.acknowledge(e, response); err != nil {
+		age := time.Since(e.ID.Time()).Round(time.Millisecond)
+		log.Printf("couldn't acknowledge /dot after %s (ephemeral=%t): %s",
+			age, options.Ephemeral, interactionError(err, e.Token))
 		return
 	}
 
@@ -95,6 +96,53 @@ func (b *discordBot) onInteraction(e *gateway.InteractionCreateEvent) {
 	if err := enqueue(m, true, target); err != nil {
 		b.notifyInteraction(target.Token, "I couldn't forward that message. Check the DiscordDotBridge subscription.")
 	}
+}
+
+func (b *discordBot) acknowledge(e *gateway.InteractionCreateEvent, response api.InteractionResponse) error {
+	// Discord gives us three seconds. Reserve time for a second attempt if the first stalls.
+	deadline := e.ID.Time().Add(2800 * time.Millisecond)
+	ctx, cancel := context.WithDeadline(context.Background(), deadline)
+	defer cancel()
+
+	client := b.client.WithContext(ctx)
+	client.Retries = 1
+	client.Timeout = time.Until(deadline) / 2
+	err := client.RespondInteraction(e.ID, e.Token, response)
+	if err == nil {
+		return nil
+	}
+
+	var failure *httputil.HTTPError
+	if errors.As(err, &failure) {
+		status := failure.Status
+		if status < 500 && status != http.StatusTooManyRequests && status != http.StatusRequestTimeout {
+			return err
+		}
+	}
+
+	select {
+	case <-ctx.Done():
+		return err
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	log.Printf("retrying /dot acknowledgement: %s", interactionError(err, e.Token))
+	client.Timeout = 0
+	err = client.RespondInteraction(e.ID, e.Token, response)
+	if errors.As(err, &failure) && failure.Code == 40060 {
+		// Discord received the first acknowledgement but we missed its response.
+		return nil
+	}
+	return err
+}
+
+func interactionError(err error, token string) string {
+	var failure *httputil.HTTPError
+	if errors.As(err, &failure) {
+		return fmt.Sprintf("HTTP %d, Discord %d: %s", failure.Status, failure.Code, failure.Message)
+	}
+	// Network errors can include the interaction token in the request URL.
+	return strings.ReplaceAll(err.Error(), token, "[redacted]")
 }
 
 func (b *discordBot) editInteraction(ctx context.Context, token, text string) error {
@@ -113,7 +161,7 @@ func (b *discordBot) notifyInteraction(token, text string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if err := b.editInteraction(ctx, token, text); err != nil {
-		log.Print("couldn't update the /dot response")
+		log.Printf("couldn't update the /dot response: %s", interactionError(err, token))
 	}
 }
 
