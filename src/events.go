@@ -10,6 +10,7 @@ import (
 	"log"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -29,11 +30,11 @@ type subscription struct {
 }
 
 type envelope struct {
-	ID        string    `json:"eventId"`
-	Name      string    `json:"name"`
-	Timestamp time.Time `json:"timestamp"`
-	Data      message   `json:"data"`
-	Cursor    *string   `json:"cursor"`
+	ID        string          `json:"eventId"`
+	Name      string          `json:"name"`
+	Timestamp time.Time       `json:"timestamp"`
+	Data      incomingMessage `json:"data"`
+	Cursor    *string         `json:"cursor"`
 }
 
 type event struct {
@@ -46,6 +47,11 @@ type event struct {
 type message struct {
 	ID   string `json:"message_id"`
 	Text string `json:"text"`
+}
+
+type incomingMessage struct {
+	message
+	Attachments []attachment `json:"attachments,omitempty"`
 }
 
 type delivery struct {
@@ -152,20 +158,20 @@ func subscribe(ctx context.Context, token string, params json.RawMessage, remove
 
 var messageID = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,100}$`)
 
-func (m message) valid() bool {
-	return messageID.MatchString(m.ID) && strings.TrimSpace(m.Text) != "" &&
+func (m message) valid(allowEmpty bool) bool {
+	return messageID.MatchString(m.ID) && (allowEmpty || strings.TrimSpace(m.Text) != "") &&
 		utf8.ValidString(m.Text) && utf8.RuneCountInString(m.Text) <= 4000
 }
 
-func enqueue(m message, fromDiscord bool, target *interaction) error {
-	if !m.valid() || strings.HasPrefix(m.ID, "proactive-") {
+func enqueue(m message, fromDiscord bool, target *interaction, attachments ...attachment) error {
+	if !m.valid(len(attachments) > 0) || strings.HasPrefix(m.ID, "proactive-") {
 		return errors.New("use a short alphanumeric ID without the proactive- prefix and 1 to 4000 characters of text")
 	}
 	return transaction(func(s *state) error {
 		s.expire(time.Now())
 		if old := s.Events[m.ID]; old != nil {
-			if old.Data != m || old.Discord != fromDiscord {
-				return errors.New("this message ID already has different text")
+			if old.Discord != fromDiscord || old.Data.message != m || !slices.Equal(old.Data.Attachments, attachments) {
+				return errors.New("this message ID already has different content")
 			}
 			return nil
 		}
@@ -179,7 +185,7 @@ func enqueue(m message, fromDiscord bool, target *interaction) error {
 				ID:        "evt_" + m.ID,
 				Name:      eventName,
 				Timestamp: time.Now().UTC(),
-				Data:      m,
+				Data:      incomingMessage{message: m, Attachments: attachments},
 			},
 			Deliveries: make(map[string]*delivery),
 		}

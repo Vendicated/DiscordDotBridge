@@ -81,7 +81,8 @@ func startDiscord(token string) (*discordBot, error) {
 	messages := make(chan *gateway.MessageCreateEvent, 32)
 	conn.AddSyncHandler(func(e *gateway.MessageCreateEvent) {
 		if e.GuildID.IsValid() || !bot.isOwner(&e.Author) || e.WebhookID.IsValid() ||
-			e.ApplicationID.IsValid() || !e.ID.IsValid() || strings.TrimSpace(e.Content) == "" {
+			e.ApplicationID.IsValid() || !e.ID.IsValid() ||
+			(len(e.Attachments) == 0 && strings.TrimSpace(e.Content) == "") {
 			return
 		}
 		if e.Type == discord.DefaultMessage || e.Type == discord.InlinedReplyMessage {
@@ -140,7 +141,17 @@ func (b *discordBot) onMessage(e *gateway.MessageCreateEvent) {
 	}
 
 	m := message{ID: e.ID.String(), Text: e.Content}
-	if err := enqueue(m, true, nil); err != nil {
+	var attachments []attachment
+	for _, file := range e.Attachments {
+		attachments = append(attachments, attachment{
+			ID:          file.ID,
+			Filename:    file.Filename,
+			ContentType: file.ContentType,
+			Size:        file.Size,
+		})
+	}
+
+	if err := enqueue(m, true, nil, attachments...); err != nil {
 		log.Print("couldn't queue the Discord message")
 		if err := b.sendDM(ctx, "error-"+m.ID, 0, "I couldn't forward that message. Check the DiscordDotBridge subscription."); err != nil {
 			log.Print("couldn't notify the owner about the failed message")
