@@ -56,7 +56,8 @@ type request struct {
 
 func (b server) mcp(w http.ResponseWriter, r *http.Request) {
 	scheme, token, _ := strings.Cut(r.Header.Get("Authorization"), " ")
-	if !strings.EqualFold(scheme, "Bearer") || token == "" {
+	if len(r.Header.Values("Authorization")) != 1 || !strings.EqualFold(scheme, "Bearer") ||
+		token == "" || !lastAuth.Load().Access.matches(token) {
 		b.challenge(w)
 		return
 	}
@@ -243,19 +244,19 @@ func (b server) recordReply(token string, m message) (any, error) {
 	outcome := "Message recorded."
 	failed := false
 	err := authenticated(token, func(s *state) error {
-		if old, ok := s.Replies[m.ID]; ok {
+		event := s.Events[m.ID]
+		if !strings.HasPrefix(m.ID, "proactive-") && (event == nil || event.Revoked) {
+			failed = true
+			outcome = "Use the incoming message ID or start a new ID with proactive-."
+		} else if old, ok := s.Replies[m.ID]; ok {
 			if old.Text != m.Text {
 				outcome = "A different message already uses this ID."
 				failed = true
 			} else {
 				outcome = "Message already recorded."
 			}
-		} else if s.Events[m.ID] == nil && !strings.HasPrefix(m.ID, "proactive-") {
-			failed = true
-			outcome = "Use the incoming message ID or start a new ID with proactive-."
 		} else {
 			response := reply{MessageID: m.ID, Text: m.Text, Received: time.Now().UTC()}
-			event := s.Events[m.ID]
 			if b.bot != nil && (event == nil || event.Discord) {
 				response.Discord = &outgoing{delivery: delivery{Status: "pending"}}
 				outcome = "Queued for Discord."

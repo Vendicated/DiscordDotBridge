@@ -13,6 +13,7 @@ Set `ephemeral` to `true` if you want to keep the reply private.
    DISCORDDOTBRIDGE_DOMAIN=dot.example.com
    DISCORDDOTBRIDGE_BOT_TOKEN=your-bot-token
    ```
+   Run `chmod 600 .env` so only your user can read it.
 
 ## Run DiscordDotBridge
 
@@ -67,6 +68,10 @@ Keep query strings, headers and request bodies out of proxy logs.
    # If not using Docker
    ./discorddotbridge pair
    ```
+
+Pairing again disconnects the previous dot and cancels its subscriptions and pending replies.
+The new connection can't open attachments or reply to messages from the old connection.
+If a refresh token is used twice, the bridge disconnects that session and you'll need to pair again.
 
 In your existing dot, select `@DiscordDotBridge` and send this message
 

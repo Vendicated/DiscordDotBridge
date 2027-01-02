@@ -8,11 +8,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"regexp"
 	"strings"
 	"time"
+
+	"golang.org/x/time/rate"
 )
 
 const (
@@ -29,6 +32,7 @@ type credential struct {
 type authorization struct {
 	Pair, Code, Access, Refresh credential
 	Challenge                   string
+	UsedRefresh                 map[string]time.Time `json:",omitempty"`
 }
 
 func digest(value string) string {
@@ -61,6 +65,7 @@ func pair() error {
 func (s *state) revoke() {
 	s.Auth = authorization{}
 	for _, e := range s.Events {
+		e.Revoked = true
 		e.Interaction = nil
 	}
 	for _, m := range s.Replies {
@@ -124,7 +129,7 @@ func (b server) routes() http.Handler {
 		r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
 		origin := r.Header.Get("Origin")
 		fromChatGPT := r.URL.Path == "/mcp" && origin == "https://chatgpt.com"
-		if len(r.Header.Values("Origin")) > 1 || (origin != "" && origin != b.origin && !fromChatGPT) {
+		if origins := r.Header.Values("Origin"); len(origins) > 1 || (len(origins) == 1 && origin != b.origin && !fromChatGPT) {
 			w.WriteHeader(403)
 			return
 		}
@@ -133,6 +138,7 @@ func (b server) routes() http.Handler {
 }
 
 var pkceVerifier = regexp.MustCompile(`^[a-zA-Z0-9._~-]{43,128}$`)
+var pairAttempts = rate.NewLimiter(1, 5)
 
 func (b server) authorize(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
@@ -149,8 +155,9 @@ func (b server) authorize(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		fmt.Fprint(w, `<!doctype html><title>Link DiscordDotBridge</title>
 <h1>Link ChatGPT to DiscordDotBridge</h1>
-<p>ChatGPT can receive bridge messages and record replies. When Discord is enabled,
-it can also send DMs to the Discord application owner and reply to <code>/dot</code> in the channel by default.
+<p>ChatGPT can receive messages and record replies. With Discord enabled it can also read attachments,
+send DMs to the application owner, reply to <code>/dot</code> publicly by default and change the bot's name and avatar.</p>
+<p>This replaces the previous connection and its subscriptions.
 Only continue if you just started this connection in ChatGPT.</p>
 <form method="post">
 <label>Run <code>./discorddotbridge pair</code> on your server and paste the code here.
@@ -163,9 +170,18 @@ Only continue if you just started this connection in ChatGPT.</p>
 		w.WriteHeader(403)
 		return
 	}
+
+	// The CLI may have issued a new pairing code since the last state read.
+	pair := strings.TrimSpace(r.PostForm.Get("pair"))
+	if !lastAuth.Load().Pair.matches(pair) && !pairAttempts.Allow() {
+		w.Header().Set("Retry-After", "1")
+		w.WriteHeader(http.StatusTooManyRequests)
+		return
+	}
+
 	var code string
 	err = transaction(func(s *state) error {
-		if !s.Auth.Pair.matches(strings.TrimSpace(r.PostForm.Get("pair"))) {
+		if !s.Auth.Pair.matches(pair) {
 			return nil
 		}
 		s.Auth.Pair = credential{}
@@ -187,18 +203,44 @@ Only continue if you just started this connection in ChatGPT.</p>
 
 var invalidGrant = errors.New("invalid OAuth grant")
 
+func (a *authorization) canRevoke(token string) bool {
+	return a.Refresh.matches(token) || a.Access.matches(token)
+}
+
+func (a *authorization) knownGrant(form url.Values) bool {
+	switch form.Get("grant_type") {
+	case "authorization_code":
+		return a.Code.matches(form.Get("code"))
+	case "refresh_token":
+		token := form.Get("refresh_token")
+		return a.Refresh.matches(token) || time.Now().Before(a.UsedRefresh[digest(token)])
+	}
+	return false
+}
+
 func (b server) token(w http.ResponseWriter, r *http.Request) {
 	if r.ParseForm() != nil {
 		sendJSON(w, 400, object{"error": "invalid_request"})
 		return
 	}
 	form := r.PostForm
+	current := lastAuth.Load()
+	if r.URL.Path == "/revoke" {
+		if !current.canRevoke(form.Get("token")) {
+			w.WriteHeader(200)
+			return
+		}
+	} else if !current.knownGrant(form) {
+		sendJSON(w, 400, object{"error": "invalid_grant"})
+		return
+	}
+
 	var access, refresh string
+	var replay bool
 	err := transaction(func(s *state) error {
 		auth := &s.Auth
 		if r.URL.Path == "/revoke" {
-			token := form.Get("token")
-			if auth.Refresh.matches(token) || auth.Access.matches(token) {
+			if auth.canRevoke(form.Get("token")) {
 				s.revoke()
 			}
 			return nil
@@ -215,13 +257,31 @@ func (b server) token(w http.ResponseWriter, r *http.Request) {
 				digest(verifier) != auth.Challenge {
 				return invalidGrant
 			}
+			// Only a successful code exchange replaces the previous connection.
+			s.revoke()
 			s.Origin = b.origin
-			auth.Code = credential{}
-			auth.Challenge = ""
 		case "refresh_token":
-			if (resource != "" && resource != b.origin+"/mcp") || !auth.Refresh.matches(form.Get("refresh_token")) {
+			if resource != "" && resource != b.origin+"/mcp" {
 				return invalidGrant
 			}
+			token := form.Get("refresh_token")
+			now := time.Now()
+			if !auth.Refresh.matches(token) {
+				if now.Before(auth.UsedRefresh[digest(token)]) {
+					s.revoke()
+					replay = true
+					return nil // Commit the revocation before returning invalid_grant.
+				}
+				return invalidGrant
+			}
+
+			if auth.UsedRefresh == nil {
+				auth.UsedRefresh = make(map[string]time.Time)
+			}
+			maps.DeleteFunc(auth.UsedRefresh, func(_ string, until time.Time) bool {
+				return !now.Before(until)
+			})
+			auth.UsedRefresh[auth.Refresh.Digest] = auth.Refresh.Until
 		default:
 			return invalidGrant
 		}
@@ -229,7 +289,7 @@ func (b server) token(w http.ResponseWriter, r *http.Request) {
 		refresh = auth.Refresh.issue(30 * 24 * time.Hour)
 		return nil
 	})
-	if errors.Is(err, invalidGrant) {
+	if errors.Is(err, invalidGrant) || (err == nil && replay) {
 		sendJSON(w, 400, object{"error": "invalid_grant"})
 	} else if err != nil {
 		w.WriteHeader(500)

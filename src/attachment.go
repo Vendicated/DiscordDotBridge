@@ -75,7 +75,7 @@ func (b *discordBot) readAttachment(ctx context.Context, token string, p attachm
 	var source *event
 	err := authenticated(token, func(s *state) error {
 		e := s.Events[p.MessageID.String()]
-		if e == nil || !e.Discord {
+		if e == nil || e.Revoked || !e.Discord {
 			return invalidParams
 		}
 		for _, file := range e.Data.Attachments {

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -27,6 +28,10 @@ type reply struct {
 }
 
 var directory = ".discorddotbridge"
+
+// Only use this snapshot to reject requests early. The CLI can revoke access
+// at any time, so always verify credentials again under the state lock.
+var lastAuth atomic.Pointer[authorization]
 
 func lock(name string, flags int) (*os.File, error) {
 	file, err := os.OpenFile(filepath.Join(directory, name), os.O_CREATE|os.O_RDWR, 0600)
@@ -69,7 +74,9 @@ func transaction(change func(*state) error) error {
 	if err != nil {
 		return err
 	}
+	auth := s.Auth
 	if bytes.Equal(next, data) {
+		lastAuth.Store(&auth)
 		return nil
 	}
 	tmp, err := os.CreateTemp(directory, "state-*")
@@ -90,6 +97,7 @@ func transaction(change func(*state) error) error {
 	if err = os.Rename(tmp.Name(), path); err != nil {
 		return err
 	}
+	lastAuth.Store(&auth)
 	dir, err := os.Open(directory)
 	if err != nil {
 		return err

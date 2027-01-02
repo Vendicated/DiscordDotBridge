@@ -40,6 +40,7 @@ type envelope struct {
 type event struct {
 	Discord     bool         `json:"discord,omitempty"`
 	Command     bool         `json:"command,omitempty"`
+	Revoked     bool         `json:"revoked,omitempty"`
 	Interaction *interaction `json:"interaction,omitempty"`
 	envelope
 	Deliveries map[string]*delivery `json:"deliveries"`
