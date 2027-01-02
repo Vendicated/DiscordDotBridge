@@ -39,6 +39,7 @@ type envelope struct {
 
 type event struct {
 	Discord     bool         `json:"discord,omitempty"`
+	Command     bool         `json:"command,omitempty"`
 	Interaction *interaction `json:"interaction,omitempty"`
 	envelope
 	Deliveries map[string]*delivery `json:"deliveries"`
@@ -180,6 +181,7 @@ func enqueue(m message, fromDiscord bool, target *interaction, attachments ...at
 		}
 		e := &event{
 			Discord:     fromDiscord,
+			Command:     target != nil,
 			Interaction: target,
 			envelope: envelope{
 				ID:        "evt_" + m.ID,

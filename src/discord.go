@@ -143,12 +143,7 @@ func (b *discordBot) onMessage(e *gateway.MessageCreateEvent) {
 	m := message{ID: e.ID.String(), Text: e.Content}
 	var attachments []attachment
 	for _, file := range e.Attachments {
-		attachments = append(attachments, attachment{
-			ID:          file.ID,
-			Filename:    file.Filename,
-			ContentType: file.ContentType,
-			Size:        file.Size,
-		})
+		attachments = append(attachments, attachmentInfo(file))
 	}
 
 	if err := enqueue(m, true, nil, attachments...); err != nil {

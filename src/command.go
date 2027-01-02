@@ -26,6 +26,7 @@ const (
 type interaction struct {
 	Token    string
 	Deadline time.Time
+	FileURL  string `json:",omitempty"`
 }
 
 func (b *discordBot) registerCommand(ctx context.Context) error {
@@ -43,6 +44,11 @@ func (b *discordBot) registerCommand(ctx context.Context) error {
 				"type":        discord.StringOptionType,
 				"required":    true,
 				"max_length":  4000,
+			},
+			{
+				"name":        "file",
+				"description": "An image up to 8 MiB or a text file up to 64 KiB",
+				"type":        discord.AttachmentOptionType,
 			},
 			{
 				"name":        "ephemeral",
@@ -93,7 +99,25 @@ func (b *discordBot) onInteraction(e *gateway.InteractionCreateEvent) {
 
 	m := message{ID: e.ID.String(), Text: options.Message}
 	target := &interaction{Token: e.Token, Deadline: e.ID.Time().Add(14 * time.Minute)}
-	if err := enqueue(m, true, target); err != nil {
+
+	var attachments []attachment
+	if opt := cmd.Options.Find("file"); opt.Type != 0 {
+		// Arikawa's Options.Unmarshal doesn't support attachment IDs.
+		id, err := opt.SnowflakeValue()
+		file, ok := cmd.Resolved.Attachments[discord.AttachmentID(id)]
+		if err != nil || !ok || file.URL == "" {
+			b.notifyInteraction(target.Token, "I couldn't find that attachment. Try uploading it again.")
+			return
+		}
+		if file.Size > attachmentLimit {
+			b.notifyInteraction(target.Token, "That file is too large. Send an image up to 8 MiB or a text file up to 64 KiB.")
+			return
+		}
+		target.FileURL = file.URL
+		attachments = append(attachments, attachmentInfo(file))
+	}
+
+	if err := enqueue(m, true, target, attachments...); err != nil {
 		b.notifyInteraction(target.Token, "I couldn't forward that message. Check the DiscordDotBridge subscription.")
 	}
 }
